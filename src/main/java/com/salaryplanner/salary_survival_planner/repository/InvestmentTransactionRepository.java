@@ -14,17 +14,19 @@ public interface InvestmentTransactionRepository
 
     List<InvestmentTransaction> findByUserId(Long userId);
 
-    List<InvestmentTransaction> findBySavingsGoalId(Long savingsGoalId);
-
-    List<InvestmentTransaction>
-    findByUserIdAndTransactionDateBetween(
+    List<InvestmentTransaction> findByUserIdAndTransactionDateBetween(
             Long userId,
             LocalDate startDate,
-            LocalDate endDate);
+            LocalDate endDate
+    );
 
     Optional<InvestmentTransaction> findByIdAndUserId(
-            Long id, Long userId);
+            Long id,
+            Long userId
+    );
 
     List<InvestmentTransaction> findBySavingsGoalIdAndUserId(
-            Long savingsGoalId, Long userId);
+            Long savingsGoalId,
+            Long userId
+    );
 }

@@ -7,8 +7,8 @@ import com.salaryplanner.salary_survival_planner.service.InvestmentTransactionSe
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Positive;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -21,8 +21,12 @@ import java.util.List;
 @Validated
 public class InvestmentTransactionController {
 
-    @Autowired
-    private InvestmentTransactionService transactionService;
+    private final InvestmentTransactionService transactionService;
+
+    public InvestmentTransactionController(
+            InvestmentTransactionService transactionService) {
+        this.transactionService = transactionService;
+    }
 
     @PostMapping
     public ResponseEntity<InvestmentTransaction> addTransaction(
@@ -38,22 +42,22 @@ public class InvestmentTransactionController {
     @GetMapping
     public ResponseEntity<List<InvestmentTransaction>> getUserTransactions() {
 
-        return new ResponseEntity<>(
-                transactionService.getUserTransactions(),
-                HttpStatus.OK);
+        return ResponseEntity.ok(
+                transactionService.getUserTransactions());
     }
 
     @GetMapping("/goal/{goalId}")
     public ResponseEntity<List<InvestmentTransaction>> getGoalTransactions(
-            @PathVariable Long goalId) {
+            @PathVariable @Positive(message = "Goal ID must be positive")
+            Long goalId) {
 
-        return new ResponseEntity<>(
-                transactionService.getGoalTransactions(goalId),
-                HttpStatus.OK);
+        return ResponseEntity.ok(
+                transactionService.getGoalTransactions(goalId));
     }
 
     @GetMapping("/monthly")
     public ResponseEntity<List<InvestmentTransaction>> getMonthlyTransactions(
+
             @RequestParam
             @Min(value = 2020, message = "Year must be 2020 or later")
             @Max(value = 2100, message = "Year cannot exceed 2100")
@@ -64,17 +68,18 @@ public class InvestmentTransactionController {
             @Max(value = 12, message = "Month must be between 1 and 12")
             int month) {
 
-        return new ResponseEntity<>(
-                transactionService.getMonthlyTransactions(year, month),
-                HttpStatus.OK);
+        return ResponseEntity.ok(
+                transactionService.getMonthlyTransactions(year, month));
     }
 
     @DeleteMapping("/{transactionId}")
     public ResponseEntity<Void> deleteTransaction(
-            @PathVariable Long transactionId) {
+            @PathVariable
+            @Positive(message = "Transaction ID must be positive")
+            Long transactionId) {
 
         transactionService.deleteTransaction(transactionId);
 
-        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+        return ResponseEntity.noContent().build();
     }
 }
