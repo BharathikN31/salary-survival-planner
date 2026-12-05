@@ -1,3 +1,4 @@
+
 package com.salaryplanner.salary_survival_planner.entity;
 
 import jakarta.persistence.*;
@@ -13,33 +14,38 @@ import java.time.LocalDateTime;
 
 @Data
 @Entity
+
 public class Expense {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "user_id", nullable = false)
     private Long userId;
 
     @NotBlank(message = "Expense title is required")
-    @Size(max = 100, message = "Title cannot exceed 100 characters")
+    @Size(max = 100)
     @Column(nullable = false, length = 100)
     private String title;
 
     @NotNull(message = "Expense amount is required")
     @Positive(message = "Expense amount must be greater than zero")
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal amount;
 
-
     @NotBlank(message = "Category is required")
-    @Column(nullable = false)
-    @Size(max = 50, message = "Category cannot exceed 50 characters")
+    @Size(max = 50)
+    @Column(nullable = false, length = 50)
     private String category;
 
     @NotNull(message = "Expense date is required")
     @Column(nullable = false)
     private LocalDate expenseDate;
+
+    // Nullable for historical expenses
+    @Column(name = "bank_account_id")
+    private Long bankAccountId;
 
     private LocalDateTime createdAt;
 

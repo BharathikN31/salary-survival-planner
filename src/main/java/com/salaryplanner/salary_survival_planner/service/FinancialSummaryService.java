@@ -1,166 +1,187 @@
-
 package com.salaryplanner.salary_survival_planner.service;
 
 import com.salaryplanner.salary_survival_planner.dto.FinancialSummary;
+import com.salaryplanner.salary_survival_planner.dto.SalaryCyclePlan;
 import com.salaryplanner.salary_survival_planner.entity.*;
 import com.salaryplanner.salary_survival_planner.repository.*;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Service
 public class FinancialSummaryService {
 
-    @Autowired
-    private SalaryRepository salaryRepository;
+    private final SalaryRepository salaryRepository;
+    private final BudgetRepository budgetRepository;
+    private final InvestmentTransactionRepository transactionRepository;
+    private final CurrentUserService currentUserService;
+    private final SalaryCyclePlannerService salaryCyclePlannerService;
 
-    @Autowired
-    private FinancialCommitmentRepository commitmentRepository;
+    public FinancialSummaryService(
+            SalaryRepository salaryRepository,
+            BudgetRepository budgetRepository,
+            InvestmentTransactionRepository transactionRepository,
+            CurrentUserService currentUserService,
+            SalaryCyclePlannerService salaryCyclePlannerService) {
 
-    @Autowired
-    private ExpenseRepository expenseRepository;
+        this.salaryRepository = salaryRepository;
+        this.budgetRepository = budgetRepository;
+        this.transactionRepository = transactionRepository;
+        this.currentUserService = currentUserService;
+        this.salaryCyclePlannerService = salaryCyclePlannerService;
+    }
 
-    @Autowired
-    private BudgetRepository budgetRepository;
-
-    @Autowired
-    private SavingsGoalRepository savingsGoalRepository;
-
-    @Autowired
-    private CurrentUserService currentUserService;
+    private BigDecimal zeroIfNull(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
 
     public BigDecimal calculateTotalSalary(Long userId) {
-        List<Salary> salaries = salaryRepository.findByUserId(userId);
-        BigDecimal totalSalary = BigDecimal.ZERO;
 
-        for (Salary salary : salaries) {
-            totalSalary = totalSalary.add(salary.getAmount());
-        }
-
-        return totalSalary;
-    }
-
-    public BigDecimal calculateTotalCommitments(Long userId) {
-        List<FinancialCommitment> commitments =
-                commitmentRepository.findByUserId(userId);
-
-        BigDecimal totalCommitment = BigDecimal.ZERO;
-
-        for (FinancialCommitment commitment : commitments) {
-            totalCommitment = totalCommitment.add(commitment.getAmount());
-        }
-
-        return totalCommitment;
-    }
-
-    public BigDecimal calculateTotalExpenses(Long userId) {
-        List<Expense> expenses = expenseRepository.findByUserId(userId);
-        BigDecimal totalExpense = BigDecimal.ZERO;
-
-        for (Expense expense : expenses) {
-            totalExpense = totalExpense.add(expense.getAmount());
-        }
-
-        return totalExpense;
+        return salaryRepository.findByUserId(userId)
+                .stream()
+                .map(Salary::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     public BigDecimal calculateTotalBudgetAllocated(Long userId) {
-        List<Budget> budgets = budgetRepository.findByUserId(userId);
-        BigDecimal totalBudget = BigDecimal.ZERO;
 
-        for (Budget budget : budgets) {
-            totalBudget = totalBudget.add(budget.getMonthlyLimit());
-        }
+        return budgetRepository.findByUserId(userId)
+                .stream()
+                .map(Budget::getMonthlyLimit)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
 
-        return totalBudget;
+    public BigDecimal calculateTotalSavings(Long userId) {
+        return calculateNetTransactionTotal(userId, "SAVINGS");
+    }
+
+    public BigDecimal calculateTotalInvestments(Long userId) {
+        return calculateNetTransactionTotal(userId, "INVESTMENT");
+    }
+
+    private BigDecimal calculateNetTransactionTotal(
+            Long userId,
+            String category) {
+
+        List<InvestmentTransaction> transactions =
+                transactionRepository.findByUserIdAndCategory(
+                        userId,
+                        category
+                );
+
+        BigDecimal contributions = transactions.stream()
+                .filter(t -> "CONTRIBUTION".equalsIgnoreCase(
+                        t.getTransactionType()))
+                .map(InvestmentTransaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal withdrawals = transactions.stream()
+                .filter(t -> "WITHDRAWAL".equalsIgnoreCase(
+                        t.getTransactionType()))
+                .map(InvestmentTransaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return contributions.subtract(withdrawals);
     }
 
     public BigDecimal calculateTotalInvested(Long userId) {
-        List<SavingsGoal> savingsGoals =
-                savingsGoalRepository.findByUserId(userId);
+        return calculateTotalInvestments(userId);
+    }
 
-        BigDecimal totalSavings = BigDecimal.ZERO;
+    public BigDecimal calculateTotalCommitments(Long userId) {
 
-        for (SavingsGoal savingsGoal : savingsGoals) {
-            totalSavings = totalSavings.add(savingsGoal.getInvestedAmount());
-        }
+        return salaryCyclePlannerService
+                .getCurrentSalaryCyclePlan()
+                .getTotalCommitments();
+    }
 
-        return totalSavings;
+    public BigDecimal calculateTotalExpenses(Long userId) {
+
+        return salaryCyclePlannerService
+                .getCurrentSalaryCyclePlan()
+                .getTotalExpenses();
     }
 
     public BigDecimal calculateRemainingBalance(Long userId) {
-        return calculateTotalSalary(userId)
-                .subtract(calculateTotalCommitments(userId))
-                .subtract(calculateTotalExpenses(userId));
+
+        return zeroIfNull(
+                salaryCyclePlannerService
+                        .getCurrentSalaryCyclePlan()
+                        .getRemainingSpendingAllowance()
+        );
     }
 
     public BigDecimal calculateSafeDailyLimit(Long userId) {
-        BigDecimal remainingBalance = calculateRemainingBalance(userId);
 
-        int daysLeft = LocalDate.now().lengthOfMonth()
-                - LocalDate.now().getDayOfMonth() + 1;
-
-        if (remainingBalance.compareTo(BigDecimal.ZERO) <= 0) {
-            return BigDecimal.ZERO;
-        }
-
-        return remainingBalance.divide(
-                BigDecimal.valueOf(daysLeft),
-                2,
-                RoundingMode.DOWN
+        return zeroIfNull(
+                salaryCyclePlannerService
+                        .getCurrentSalaryCyclePlan()
+                        .getDailySpendingLimit()
         );
     }
 
     public Long calculateDaysUntilSalary(Long userId) {
-        List<Salary> salaries = salaryRepository.findByUserId(userId);
 
-        if (salaries.isEmpty()) {
-            return null;
-        }
-
-        LocalDate today = LocalDate.now();
-
-        LocalDate lastSalaryDate = salaries.stream()
-                .map(Salary::getSalaryDate)
-                .max(LocalDate::compareTo)
+        Salary latestSalary = salaryRepository
+                .findFirstByUserIdOrderBySalaryDateDesc(userId)
                 .orElse(null);
 
-        if (lastSalaryDate == null) {
+        if (latestSalary == null) {
             return null;
         }
 
-        LocalDate nextSalaryDate = lastSalaryDate
-                .withYear(today.getYear())
-                .withMonth(today.getMonthValue());
+        SalaryCyclePlan plan =
+                salaryCyclePlannerService.getCurrentSalaryCyclePlan();
 
-        if (!nextSalaryDate.isAfter(today)) {
-            nextSalaryDate = nextSalaryDate.plusMonths(1);
+        if (plan.getNextSalaryDate() == null) {
+            return null;
         }
 
-        return ChronoUnit.DAYS.between(today, nextSalaryDate);
+        long days = ChronoUnit.DAYS.between(
+                java.time.LocalDate.now(),
+                plan.getNextSalaryDate()
+        );
+
+        return Math.max(days, 0);
     }
 
     public FinancialSummary getFinancialSummary() {
 
-        // Get the logged-in user's ID from JWT authentication
         Long userId = currentUserService.getCurrentUserId();
+
+        SalaryCyclePlan cyclePlan =
+                salaryCyclePlannerService.getCurrentSalaryCyclePlan();
 
         FinancialSummary summary = new FinancialSummary();
 
         summary.setUserId(userId);
         summary.setTotalSalary(calculateTotalSalary(userId));
-        summary.setTotalCommitments(calculateTotalCommitments(userId));
-        summary.setTotalExpenses(calculateTotalExpenses(userId));
-        summary.setTotalBudgetAllocated(calculateTotalBudgetAllocated(userId));
-        summary.setTotalInvested(calculateTotalInvested(userId));
-        summary.setRemainingBalance(calculateRemainingBalance(userId));
-        summary.setSafeDailyLimit(calculateSafeDailyLimit(userId));
-        summary.setDaysUntilSalary(calculateDaysUntilSalary(userId));
+        summary.setTotalCommitments(cyclePlan.getTotalCommitments());
+        summary.setTotalExpenses(cyclePlan.getTotalExpenses());
+        summary.setTotalBudgetAllocated(
+                calculateTotalBudgetAllocated(userId)
+        );
+
+        BigDecimal savings = calculateTotalSavings(userId);
+        BigDecimal investments = calculateTotalInvestments(userId);
+
+        summary.setTotalSavings(savings);
+        summary.setTotalInvestments(investments);
+        summary.setTotalInvested(investments);
+
+        summary.setRemainingBalance(
+                cyclePlan.getRemainingSpendingAllowance()
+        );
+
+        summary.setSafeDailyLimit(
+                cyclePlan.getDailySpendingLimit()
+        );
+
+        summary.setDaysUntilSalary(
+                calculateDaysUntilSalary(userId)
+        );
 
         return summary;
     }

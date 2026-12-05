@@ -1,11 +1,9 @@
-
 package com.salaryplanner.salary_survival_planner.service;
 
 import com.salaryplanner.salary_survival_planner.dto.MonthlyFinancialReport;
 import com.salaryplanner.salary_survival_planner.entity.*;
 import com.salaryplanner.salary_survival_planner.repository.*;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -16,117 +14,149 @@ import java.util.List;
 @Service
 public class MonthlyFinancialReportService {
 
-    @Autowired
-    private SalaryRepository salaryRepository;
+    private final SalaryRepository salaryRepository;
+    private final ExpenseRepository expenseRepository;
+    private final BudgetRepository budgetRepository;
+    private final InvestmentTransactionRepository transactionRepository;
+    private final CommitmentOccurrenceRepository occurrenceRepository;
+    private final CurrentUserService currentUserService;
 
-    @Autowired
-    private FinancialCommitmentRepository commitmentRepository;
+    public MonthlyFinancialReportService(
+            SalaryRepository salaryRepository,
+            ExpenseRepository expenseRepository,
+            BudgetRepository budgetRepository,
+            InvestmentTransactionRepository transactionRepository,
+            CommitmentOccurrenceRepository occurrenceRepository,
+            CurrentUserService currentUserService) {
 
-    @Autowired
-    private ExpenseRepository expenseRepository;
+        this.salaryRepository = salaryRepository;
+        this.expenseRepository = expenseRepository;
+        this.budgetRepository = budgetRepository;
+        this.transactionRepository = transactionRepository;
+        this.occurrenceRepository = occurrenceRepository;
+        this.currentUserService = currentUserService;
+    }
 
-    @Autowired
-    private BudgetRepository budgetRepository;
+    public MonthlyFinancialReport generateMonthlyReport(
+            int month,
+            int year) {
 
-    @Autowired
-    private SavingsGoalRepository savingsGoalRepository;
-
-    @Autowired
-    private CurrentUserService currentUserService;
-
-    public MonthlyFinancialReport generateMonthlyReport(int month, int year) {
-
-        // Get logged-in user's ID from JWT
         Long userId = currentUserService.getCurrentUserId();
 
-        MonthlyFinancialReport report = new MonthlyFinancialReport();
+        LocalDate startDate = LocalDate.of(year, month, 1);
+        LocalDate endDate = startDate.withDayOfMonth(
+                startDate.lengthOfMonth()
+        );
+
+        BigDecimal income = salaryRepository
+                .findByUserIdAndSalaryDateBetween(
+                        userId,
+                        startDate,
+                        endDate
+                )
+                .stream()
+                .map(Salary::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal expenses = expenseRepository
+                .findByUserIdAndExpenseDateBetween(
+                        userId,
+                        startDate,
+                        endDate
+                )
+                .stream()
+                .map(Expense::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal commitments = occurrenceRepository
+                .findByUserIdAndDueDateBetweenOrderByDueDateAsc(
+                        userId,
+                        startDate,
+                        endDate
+                )
+                .stream()
+                .map(CommitmentOccurrence::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        List<InvestmentTransaction> transactions =
+                transactionRepository
+                        .findByUserIdAndTransactionDateBetween(
+                                userId,
+                                startDate,
+                                endDate
+                        );
+
+        BigDecimal savings = calculateNet(
+                transactions,
+                "SAVINGS"
+        );
+
+        BigDecimal investments = calculateNet(
+                transactions,
+                "INVESTMENT"
+        );
+
+        BigDecimal budgetAllocated = budgetRepository
+                .findByUserId(userId)
+                .stream()
+                .map(Budget::getMonthlyLimit)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal remainingBalance = income
+                .subtract(commitments)
+                .subtract(expenses)
+                .subtract(savings)
+                .subtract(investments);
+
+        BigDecimal budgetUtilization = BigDecimal.ZERO;
+
+        if (budgetAllocated.compareTo(BigDecimal.ZERO) > 0) {
+            budgetUtilization = expenses
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(
+                            budgetAllocated,
+                            2,
+                            RoundingMode.HALF_UP
+                    );
+        }
+
+        MonthlyFinancialReport report =
+                new MonthlyFinancialReport();
 
         report.setUserId(userId);
         report.setMonth(month);
         report.setYear(year);
-
-        LocalDate startDate = LocalDate.of(year, month, 1);
-        LocalDate endDate = startDate.withDayOfMonth(
-                startDate.lengthOfMonth());
-
-        BigDecimal totalIncome = BigDecimal.ZERO;
-        BigDecimal totalCommitments = BigDecimal.ZERO;
-        BigDecimal totalExpenses = BigDecimal.ZERO;
-        BigDecimal totalInvested = BigDecimal.ZERO;
-        BigDecimal totalBudgetAllocated = BigDecimal.ZERO;
-
-        List<Salary> salaries = salaryRepository.findByUserId(userId);
-
-        for (Salary salary : salaries) {
-            if (!salary.getSalaryDate().isBefore(startDate)
-                    && !salary.getSalaryDate().isAfter(endDate)) {
-                totalIncome = totalIncome.add(salary.getAmount());
-            }
-        }
-
-        List<FinancialCommitment> commitments =
-                commitmentRepository.findByUserId(userId);
-
-        for (FinancialCommitment commitment : commitments) {
-            if (!commitment.getDueDate().isBefore(startDate)
-                    && !commitment.getDueDate().isAfter(endDate)) {
-                totalCommitments =
-                        totalCommitments.add(commitment.getAmount());
-            }
-        }
-
-        List<Expense> expenses = expenseRepository.findByUserId(userId);
-
-        for (Expense expense : expenses) {
-            if (!expense.getExpenseDate().isBefore(startDate)
-                    && !expense.getExpenseDate().isAfter(endDate)) {
-                totalExpenses = totalExpenses.add(expense.getAmount());
-            }
-        }
-
-        List<SavingsGoal> savingsGoals =
-                savingsGoalRepository.findByUserId(userId);
-
-        for (SavingsGoal goal : savingsGoals) {
-            if (!goal.getCreatedAt().toLocalDate().isAfter(endDate)) {
-                totalInvested =
-                        totalInvested.add(goal.getInvestedAmount());
-            }
-        }
-
-        List<Budget> budgets = budgetRepository.findByUserId(userId);
-
-        for (Budget budget : budgets) {
-            if (!budget.getCreatedAt().toLocalDate().isAfter(endDate)) {
-                totalBudgetAllocated =
-                        totalBudgetAllocated.add(budget.getMonthlyLimit());
-            }
-        }
-
-        BigDecimal remainingBalance = totalIncome
-                .subtract(totalCommitments)
-                .subtract(totalExpenses)
-                .subtract(totalInvested);
-
-        BigDecimal budgetUtilizationPercentage;
-
-        if (totalBudgetAllocated.compareTo(BigDecimal.ZERO) > 0) {
-            budgetUtilizationPercentage = totalExpenses
-                    .multiply(BigDecimal.valueOf(100))
-                    .divide(totalBudgetAllocated, 2, RoundingMode.HALF_UP);
-        } else {
-            budgetUtilizationPercentage = BigDecimal.ZERO;
-        }
-
-        report.setTotalIncome(totalIncome);
-        report.setTotalCommitments(totalCommitments);
-        report.setTotalExpenses(totalExpenses);
-        report.setTotalInvested(totalInvested);
-        report.setTotalBudgetAllocated(totalBudgetAllocated);
+        report.setTotalIncome(income);
+        report.setTotalCommitments(commitments);
+        report.setTotalExpenses(expenses);
+        report.setTotalSavings(savings);
+        report.setTotalInvestments(investments);
+        report.setTotalInvested(investments);
+        report.setTotalBudgetAllocated(budgetAllocated);
         report.setRemainingBalance(remainingBalance);
-        report.setBudgetUtilizationPercentage(
-                budgetUtilizationPercentage);
+        report.setBudgetUtilizationPercentage(budgetUtilization);
 
         return report;
+    }
+
+    private BigDecimal calculateNet(
+            List<InvestmentTransaction> transactions,
+            String category) {
+
+        BigDecimal contributions = transactions.stream()
+                .filter(t -> category.equalsIgnoreCase(t.getCategory()))
+                .filter(t -> "CONTRIBUTION".equalsIgnoreCase(
+                        t.getTransactionType()))
+                .map(InvestmentTransaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal withdrawals = transactions.stream()
+                .filter(t -> category.equalsIgnoreCase(t.getCategory()))
+                .filter(t -> "WITHDRAWAL".equalsIgnoreCase(
+                        t.getTransactionType()))
+                .map(InvestmentTransaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return contributions.subtract(withdrawals);
     }
 }

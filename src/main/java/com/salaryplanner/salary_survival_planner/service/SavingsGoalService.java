@@ -8,6 +8,7 @@ import com.salaryplanner.salary_survival_planner.repository.SavingsGoalRepositor
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -30,12 +31,8 @@ public class SavingsGoalService {
         // Assign authenticated user's ID
         newGoal.setUserId(userId);
 
-        // Initial invested amount must be zero
-        newGoal.setInvestedAmount(
-                newGoal.getInvestedAmount() == null
-                        ? java.math.BigDecimal.ZERO
-                        : newGoal.getInvestedAmount()
-        );
+        // Initial invested amount must always be zero
+        newGoal.setInvestedAmount(BigDecimal.ZERO);
 
         return savingsGoalRepository.save(newGoal);
     }
@@ -60,7 +57,9 @@ public class SavingsGoalService {
     }
 
     // Update savings goal
-    public SavingsGoal updateSavingsGoal(Long id, SavingsGoal modifyGoal) {
+    public SavingsGoal updateSavingsGoal(
+            Long id,
+            SavingsGoal modifyGoal) {
 
         SavingsGoal existingGoal = getSavingsGoalById(id);
 
@@ -68,7 +67,8 @@ public class SavingsGoalService {
         existingGoal.setTotalAmount(modifyGoal.getTotalAmount());
         existingGoal.setTargetDate(modifyGoal.getTargetDate());
 
-        // Preserve invested amount; manage it through investment transactions
+        // Preserve invested amount
+        // Investments should be managed separately
 
         return savingsGoalRepository.save(existingGoal);
     }

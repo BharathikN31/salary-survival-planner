@@ -4,8 +4,6 @@ package com.salaryplanner.salary_survival_planner.service;
 import com.salaryplanner.salary_survival_planner.dto.DailySpendingSummary;
 import com.salaryplanner.salary_survival_planner.entity.Expense;
 import com.salaryplanner.salary_survival_planner.repository.ExpenseRepository;
-
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -15,62 +13,64 @@ import java.util.List;
 @Service
 public class DailySpendingTrackerService {
 
-    @Autowired
-    private ExpenseRepository expenseRepository;
+    private final ExpenseRepository expenseRepository;
+    private final SalaryCyclePlannerService salaryCyclePlannerService;
+    private final CurrentUserService currentUserService;
 
-    @Autowired
-    private FinancialSummaryService financialSummaryService;
+    public DailySpendingTrackerService(
+            ExpenseRepository expenseRepository,
+            SalaryCyclePlannerService salaryCyclePlannerService,
+            CurrentUserService currentUserService) {
 
-    @Autowired
-    private CurrentUserService currentUserService;
+        this.expenseRepository = expenseRepository;
+        this.salaryCyclePlannerService = salaryCyclePlannerService;
+        this.currentUserService = currentUserService;
+    }
 
     public DailySpendingSummary getDailySpendingSummary(
             LocalDate spendingDate) {
 
-        // Get authenticated user's ID from JWT
+        if (spendingDate == null) {
+            throw new IllegalArgumentException(
+                    "Spending date is required");
+        }
+
         Long userId = currentUserService.getCurrentUserId();
 
-        // Fetch only this user's expenses
         List<Expense> expenses =
                 expenseRepository.findByUserId(userId);
 
         BigDecimal totalSpent = BigDecimal.ZERO;
 
-        // Calculate expenses for the requested date
         for (Expense expense : expenses) {
-            if (spendingDate.equals(expense.getExpenseDate())) {
+
+            if (spendingDate.equals(expense.getExpenseDate())
+                    && expense.getAmount() != null) {
+
                 totalSpent = totalSpent.add(expense.getAmount());
             }
         }
 
-        // Get the authenticated user's safe daily limit
+        // Limit is calculated for the selected date and its salary cycle.
         BigDecimal safeDailyLimit =
-                financialSummaryService.getFinancialSummary()
-                        .getSafeDailyLimit();
+                salaryCyclePlannerService
+                        .getDailySpendingLimitForDate(spendingDate);
 
-        if (safeDailyLimit == null) {
-            safeDailyLimit = BigDecimal.ZERO;
-        }
+        BigDecimal remainingLimit = safeDailyLimit
+                .subtract(totalSpent)
+                .max(BigDecimal.ZERO);
 
-        BigDecimal remainingLimit =
-                safeDailyLimit.subtract(totalSpent);
-
-        BigDecimal exceededAmount = BigDecimal.ZERO;
+        BigDecimal exceededAmount = totalSpent
+                .subtract(safeDailyLimit)
+                .max(BigDecimal.ZERO);
 
         String spendingStatus;
 
-        if (remainingLimit.compareTo(BigDecimal.ZERO) < 0) {
-
-            exceededAmount = remainingLimit.abs();
-            remainingLimit = BigDecimal.ZERO;
+        if (exceededAmount.compareTo(BigDecimal.ZERO) > 0) {
             spendingStatus = "LIMIT EXCEEDED";
-
-        } else if (totalSpent.compareTo(safeDailyLimit) == 0) {
-
+        } else if (remainingLimit.compareTo(BigDecimal.ZERO) == 0) {
             spendingStatus = "LIMIT REACHED";
-
         } else {
-
             spendingStatus = "WITHIN LIMIT";
         }
 

@@ -1,11 +1,11 @@
+
 package com.salaryplanner.salary_survival_planner.service;
 
+import com.salaryplanner.salary_survival_planner.dto.FinancialHealthScore;
 import com.salaryplanner.salary_survival_planner.dto.FinancialRecommendation;
 import com.salaryplanner.salary_survival_planner.dto.FinancialSummary;
 import com.salaryplanner.salary_survival_planner.dto.OverspendingAlert;
 import com.salaryplanner.salary_survival_planner.dto.PaymentReminder;
-import com.salaryplanner.salary_survival_planner.dto.FinancialHealthScore;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -31,15 +31,11 @@ public class FinancialRecommendationService {
     @Autowired
     private FinancialHealthScoreService financialHealthScoreService;
 
-
     public List<FinancialRecommendation> getRecommendations() {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        // Keep your existing recommendation logic below
-
-        List<FinancialRecommendation> recommendations =
-                new ArrayList<>();
+        List<FinancialRecommendation> recommendations = new ArrayList<>();
 
         FinancialSummary summary =
                 financialSummaryService.getFinancialSummary();
@@ -53,109 +49,69 @@ public class FinancialRecommendationService {
         FinancialHealthScore healthScore =
                 financialHealthScoreService.calculateHealthScore();
 
-
-        // Recommendation 1: Review overspending
-
         if (!alerts.isEmpty()) {
-
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "EXPENSE MANAGEMENT",
-                    "Review your spending in categories that have reached or exceeded their monthly budget.",
-                    "HIGH"
-            );
+                    "Review categories that have reached or exceeded their monthly budget.",
+                    "HIGH");
         }
-
-
-        // Recommendation 2: Review upcoming or overdue payments
 
         if (!reminders.isEmpty()) {
-
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "PAYMENT MANAGEMENT",
-                    "Review your upcoming and overdue payments and plan your available balance accordingly.",
-                    "HIGH"
-            );
+                    "Review upcoming and overdue payments and ensure the required funds are available.",
+                    "HIGH");
         }
 
+        BigDecimal remainingAllowance = summary.getRemainingBalance();
 
-        // Recommendation 3: Review remaining balance
-
-        BigDecimal remainingBalance = summary.getRemainingBalance();
-
-        if (remainingBalance != null
-                && remainingBalance.compareTo(BigDecimal.ZERO) < 0) {
-
+        if (remainingAllowance != null
+                && remainingAllowance.compareTo(BigDecimal.ZERO) < 0) {
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "CASH FLOW",
-                    "Your calculated remaining balance is negative. Review your expenses and commitments before making additional discretionary purchases.",
-                    "HIGH"
-            );
-
-        } else if (remainingBalance != null
-                && remainingBalance.compareTo(BigDecimal.ZERO) == 0) {
-
+                    "Your current salary-cycle spending allowance is negative. Review expenses and commitments for this cycle.",
+                    "HIGH");
+        } else if (remainingAllowance != null
+                && remainingAllowance.compareTo(BigDecimal.ZERO) == 0) {
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "CASH FLOW",
-                    "Your calculated remaining balance is zero. Review upcoming expenses and avoid relying on funds that are not available.",
-                    "MEDIUM"
-            );
+                    "Your current salary-cycle spending allowance has been used. Avoid additional discretionary spending.",
+                    "MEDIUM");
         }
-
-
-        // Recommendation 4: Improve financial health
 
         if (healthScore.getHealthScore() != null
                 && healthScore.getHealthScore() < 50) {
-
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "FINANCIAL HEALTH",
-                    "Review your expense-to-income and commitment-to-income ratios. Start with essential expenses and obligations before adjusting discretionary spending.",
-                    "HIGH"
-            );
+                    "Review your expense-to-income and commitment-to-income ratios. Prioritise essential expenses and obligations.",
+                    "HIGH");
         }
 
-
-        // Recommendation 5: Build savings
-
-        if (remainingBalance != null
-                && remainingBalance.compareTo(BigDecimal.ZERO) > 0) {
-
+        if (healthScore.getSavingsRatio() != null
+                && healthScore.getSavingsRatio().compareTo(
+                BigDecimal.valueOf(20)) < 0) {
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "SAVINGS",
-                    "Review your savings goals and emergency fund. Consider allocating a manageable portion of your remaining balance to savings after accounting for upcoming expenses.",
-                    "MEDIUM"
-            );
+                    "Review your actual savings contributions and monthly savings target. Keep savings separate from unspent bank balance.",
+                    "MEDIUM");
         }
-
-
-        // Recommendation 6: General financial planning
 
         if (recommendations.isEmpty()) {
-
             addRecommendation(
-                    recommendations,
-                    userId,
+                    recommendations, userId,
                     "FINANCIAL PLANNING",
-                    "Continue tracking your expenses, reviewing your budget, and updating your financial goals regularly.",
-                    "LOW"
-            );
+                    "Continue tracking expenses, reviewing your budget and updating your financial goals regularly.",
+                    "LOW");
         }
 
         return recommendations;
     }
-
 
     private void addRecommendation(
             List<FinancialRecommendation> recommendations,

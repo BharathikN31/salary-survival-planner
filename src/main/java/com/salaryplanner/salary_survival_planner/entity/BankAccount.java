@@ -6,7 +6,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
-
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -21,21 +20,23 @@ public class BankAccount {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    // Assigned automatically from authenticated JWT
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
     @NotBlank(message = "Account name is required")
-    @Size(max = 100, message = "Account name cannot exceed 100 characters")
+    @Size(max = 100)
     @Column(nullable = false, length = 100)
     private String accountName;
 
     @NotNull(message = "Current balance is required")
     @PositiveOrZero(message = "Bank balance cannot be negative")
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal currentBalance;
 
     private LocalDateTime lastUpdated;
+
+    @Version
+    private Long version;
 
     @PrePersist
     @PreUpdate

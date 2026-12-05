@@ -5,35 +5,59 @@ import com.salaryplanner.salary_survival_planner.entity.Expense;
 import com.salaryplanner.salary_survival_planner.exception.ResourceNotFoundException;
 import com.salaryplanner.salary_survival_planner.repository.ExpenseRepository;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
 @Service
 public class ExpenseService {
 
-    @Autowired
-    private ExpenseRepository expenseRepository;
+    private final ExpenseRepository expenseRepository;
+    private final CurrentUserService currentUserService;
+    private final BankLedgerService bankLedgerService;
 
-    @Autowired
-    private CurrentUserService currentUserService;
+    public ExpenseService(
+            ExpenseRepository expenseRepository,
+            CurrentUserService currentUserService,
+            BankLedgerService bankLedgerService) {
 
-    // Add expense
+        this.expenseRepository = expenseRepository;
+        this.currentUserService = currentUserService;
+        this.bankLedgerService = bankLedgerService;
+    }
+
+    @Transactional
     public Expense addExpense(Expense newExpense) {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        // Always create a new record
-        newExpense.setId(null);
+        if (newExpense.getBankAccountId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Select the bank account used for this expense"
+            );
+        }
 
-        // Assign authenticated user's ID
+        newExpense.setId(null);
         newExpense.setUserId(userId);
 
-        return expenseRepository.save(newExpense);
+        Expense savedExpense = expenseRepository.save(newExpense);
+
+        bankLedgerService.recordDebit(
+                savedExpense.getBankAccountId(),
+                savedExpense.getAmount(),
+                savedExpense.getExpenseDate(),
+                "EXPENSE",
+                savedExpense.getId(),
+                savedExpense.getTitle()
+        );
+
+        return savedExpense;
     }
 
-    // Get expense by ID
     public Expense getExpenseById(Long id) {
 
         Long userId = currentUserService.getCurrentUserId();
@@ -44,7 +68,6 @@ public class ExpenseService {
                 ));
     }
 
-    // Get all expenses
     public List<Expense> getAllExpenses() {
 
         Long userId = currentUserService.getCurrentUserId();
@@ -52,24 +75,55 @@ public class ExpenseService {
         return expenseRepository.findByUserId(userId);
     }
 
-    // Update expense
+    @Transactional
     public Expense updateExpense(Long id, Expense modifyExpense) {
 
         Expense existingExpense = getExpenseById(id);
+
+        if (modifyExpense.getBankAccountId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Select the bank account used for this expense"
+            );
+        }
+
+        bankLedgerService.reverseSourceMovement(
+                "EXPENSE",
+                existingExpense.getId()
+        );
 
         existingExpense.setTitle(modifyExpense.getTitle());
         existingExpense.setAmount(modifyExpense.getAmount());
         existingExpense.setCategory(modifyExpense.getCategory());
         existingExpense.setExpenseDate(modifyExpense.getExpenseDate());
+        existingExpense.setBankAccountId(
+                modifyExpense.getBankAccountId()
+        );
 
-        return expenseRepository.save(existingExpense);
+        Expense savedExpense = expenseRepository.save(existingExpense);
+
+        bankLedgerService.recordDebit(
+                savedExpense.getBankAccountId(),
+                savedExpense.getAmount(),
+                savedExpense.getExpenseDate(),
+                "EXPENSE",
+                savedExpense.getId(),
+                savedExpense.getTitle()
+        );
+
+        return savedExpense;
     }
 
-    // Delete expense
+    @Transactional
     public void deleteExpense(Long id) {
 
-        Expense existingExpense = getExpenseById(id);
+        Expense expense = getExpenseById(id);
 
-        expenseRepository.delete(existingExpense);
+        bankLedgerService.reverseSourceMovement(
+                "EXPENSE",
+                expense.getId()
+        );
+
+        expenseRepository.delete(expense);
     }
 }

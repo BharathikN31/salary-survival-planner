@@ -2,10 +2,9 @@
 package com.salaryplanner.salary_survival_planner.service;
 
 import com.salaryplanner.salary_survival_planner.dto.FinancialHealthScore;
-import com.salaryplanner.salary_survival_planner.entity.*;
-import com.salaryplanner.salary_survival_planner.repository.*;
-
-import org.springframework.beans.factory.annotation.Autowired;
+import com.salaryplanner.salary_survival_planner.dto.SalaryCyclePlan;
+import com.salaryplanner.salary_survival_planner.entity.InvestmentTransaction;
+import com.salaryplanner.salary_survival_planner.repository.InvestmentTransactionRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -13,59 +12,87 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 @Service
 public class FinancialHealthScoreService {
 
-    @Autowired
-    private SalaryRepository salaryRepository;
+    private final InvestmentTransactionRepository transactionRepository;
+    private final SalaryCyclePlannerService salaryCyclePlannerService;
+    private final CurrentUserService currentUserService;
 
-    @Autowired
-    private ExpenseRepository expenseRepository;
+    public FinancialHealthScoreService(
+            InvestmentTransactionRepository transactionRepository,
+            SalaryCyclePlannerService salaryCyclePlannerService,
+            CurrentUserService currentUserService) {
 
-    @Autowired
-    private FinancialCommitmentRepository commitmentRepository;
-
-    @Autowired
-    private CurrentUserService currentUserService;
+        this.transactionRepository = transactionRepository;
+        this.salaryCyclePlannerService = salaryCyclePlannerService;
+        this.currentUserService = currentUserService;
+    }
 
     public FinancialHealthScore calculateHealthScore() {
 
-        // Get authenticated user's ID from JWT
         Long userId = currentUserService.getCurrentUserId();
 
-        LocalDate today = LocalDate.now();
+        SalaryCyclePlan cyclePlan =
+                salaryCyclePlannerService.getCurrentSalaryCyclePlan();
 
-        int currentMonth = today.getMonthValue();
-        int currentYear = today.getYear();
-
-        BigDecimal income = salaryRepository.findByUserId(userId)
-                .stream()
-                .filter(s -> s.getSalaryDate() != null
-                        && s.getSalaryDate().getMonthValue() == currentMonth
-                        && s.getSalaryDate().getYear() == currentYear)
-                .map(s -> s.getAmount())
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal expenses = expenseRepository.findByUserId(userId)
-                .stream()
-                .filter(e -> e.getExpenseDate() != null
-                        && e.getExpenseDate().getMonthValue() == currentMonth
-                        && e.getExpenseDate().getYear() == currentYear)
-                .map(e -> e.getAmount())
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
+        BigDecimal income = zeroIfNull(cyclePlan.getSalaryAmount());
+        BigDecimal expenses = zeroIfNull(cyclePlan.getTotalExpenses());
         BigDecimal commitments =
-                commitmentRepository.findByUserId(userId)
-                        .stream()
-                        .filter(c -> c.getDueDate() != null
-                                && c.getDueDate().getMonthValue() == currentMonth
-                                && c.getDueDate().getYear() == currentYear)
-                        .map(c -> c.getAmount())
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                zeroIfNull(cyclePlan.getTotalCommitments());
 
         BigDecimal remainingBalance =
-                income.subtract(expenses).subtract(commitments);
+                zeroIfNull(cyclePlan.getRemainingSpendingAllowance());
+
+        BigDecimal actualSavings = BigDecimal.ZERO;
+
+        LocalDate startDate = cyclePlan.getStartDate();
+        LocalDate endDate = cyclePlan.getEndDate();
+
+        if (startDate != null && endDate != null) {
+
+            List<InvestmentTransaction> transactions =
+                    transactionRepository
+                            .findByUserIdAndTransactionDateBetween(
+                                    userId,
+                                    startDate,
+                                    endDate
+                            );
+
+            for (InvestmentTransaction transaction : transactions) {
+
+                if (transaction.getCategory() == null
+                        || transaction.getTransactionType() == null
+                        || transaction.getAmount() == null) {
+                    continue;
+                }
+
+                String category = transaction.getCategory()
+                        .trim()
+                        .toUpperCase(Locale.ROOT);
+
+                String type = transaction.getTransactionType()
+                        .trim()
+                        .toUpperCase(Locale.ROOT);
+
+                // Investments are deliberately excluded from savings.
+                if (!"SAVINGS".equals(category)) {
+                    continue;
+                }
+
+                if ("CONTRIBUTION".equals(type)) {
+                    actualSavings =
+                            actualSavings.add(transaction.getAmount());
+
+                } else if ("WITHDRAWAL".equals(type)) {
+                    actualSavings =
+                            actualSavings.subtract(transaction.getAmount());
+                }
+            }
+        }
 
         BigDecimal expenseRatio = BigDecimal.ZERO;
         BigDecimal commitmentRatio = BigDecimal.ZERO;
@@ -75,44 +102,41 @@ public class FinancialHealthScoreService {
 
         if (income.compareTo(BigDecimal.ZERO) > 0) {
 
-            expenseRatio = expenses.multiply(BigDecimal.valueOf(100))
+            expenseRatio = expenses
+                    .multiply(BigDecimal.valueOf(100))
                     .divide(income, 2, RoundingMode.HALF_UP);
 
-            commitmentRatio = commitments.multiply(BigDecimal.valueOf(100))
+            commitmentRatio = commitments
+                    .multiply(BigDecimal.valueOf(100))
                     .divide(income, 2, RoundingMode.HALF_UP);
 
-            savingsRatio = remainingBalance.multiply(BigDecimal.valueOf(100))
+            savingsRatio = actualSavings
+                    .multiply(BigDecimal.valueOf(100))
                     .divide(income, 2, RoundingMode.HALF_UP);
 
-            // Expense score: maximum 40 points
             BigDecimal expenseScore = BigDecimal.valueOf(40)
-                    .subtract(expenseRatio.multiply(BigDecimal.valueOf(0.4)));
+                    .subtract(
+                            expenseRatio.multiply(
+                                    BigDecimal.valueOf(0.4)));
 
-            // Commitment score: maximum 30 points
             BigDecimal commitmentScore = BigDecimal.valueOf(30)
-                    .subtract(commitmentRatio.multiply(BigDecimal.valueOf(0.3)));
+                    .subtract(
+                            commitmentRatio.multiply(
+                                    BigDecimal.valueOf(0.3)));
 
-            // Savings score: maximum 30 points
             BigDecimal savingsScore = savingsRatio
                     .multiply(BigDecimal.valueOf(1.5));
 
-            if (expenseScore.compareTo(BigDecimal.ZERO) < 0) {
-                expenseScore = BigDecimal.ZERO;
-            }
+            expenseScore = expenseScore.max(BigDecimal.ZERO);
 
-            if (commitmentScore.compareTo(BigDecimal.ZERO) < 0) {
-                commitmentScore = BigDecimal.ZERO;
-            }
+            commitmentScore = commitmentScore.max(BigDecimal.ZERO);
 
-            if (savingsScore.compareTo(BigDecimal.valueOf(30)) > 0) {
-                savingsScore = BigDecimal.valueOf(30);
-            }
+            savingsScore = savingsScore
+                    .max(BigDecimal.ZERO)
+                    .min(BigDecimal.valueOf(30));
 
-            if (savingsScore.compareTo(BigDecimal.ZERO) < 0) {
-                savingsScore = BigDecimal.ZERO;
-            }
-
-            score = expenseScore.add(commitmentScore)
+            score = expenseScore
+                    .add(commitmentScore)
                     .add(savingsScore)
                     .setScale(0, RoundingMode.HALF_UP)
                     .intValue();
@@ -135,7 +159,11 @@ public class FinancialHealthScoreService {
         }
 
         List<String> suggestions = generateSuggestions(
-                income, expenseRatio, commitmentRatio, savingsRatio);
+                income,
+                expenseRatio,
+                commitmentRatio,
+                savingsRatio
+        );
 
         FinancialHealthScore result = new FinancialHealthScore();
 
@@ -154,6 +182,10 @@ public class FinancialHealthScoreService {
         return result;
     }
 
+    private BigDecimal zeroIfNull(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
     private List<String> generateSuggestions(
             BigDecimal income,
             BigDecimal expenseRatio,
@@ -164,28 +196,28 @@ public class FinancialHealthScoreService {
 
         if (income.compareTo(BigDecimal.ZERO) <= 0) {
             suggestions.add(
-                    "Add salary information for this month to calculate your financial health.");
+                    "Add salary information to calculate your financial health.");
             return suggestions;
         }
 
         if (expenseRatio.compareTo(BigDecimal.valueOf(50)) > 0) {
             suggestions.add(
-                    "Your expenses are high. Try reducing unnecessary spending.");
+                    "Your expenses are high compared to your salary. Review unnecessary spending.");
         }
 
         if (commitmentRatio.compareTo(BigDecimal.valueOf(40)) > 0) {
             suggestions.add(
-                    "Your financial commitments are high compared to your income.");
+                    "Your commitments are high compared to your salary.");
         }
 
         if (savingsRatio.compareTo(BigDecimal.valueOf(20)) < 0) {
             suggestions.add(
-                    "Try to increase your monthly savings.");
+                    "Your actual savings contributions are below 20% of your salary-cycle income. Review your savings target.");
         }
 
         if (suggestions.isEmpty()) {
             suggestions.add(
-                    "Good financial progress! Continue maintaining your spending and savings habits.");
+                    "Good financial progress. Continue tracking expenses, commitments and actual savings.");
         }
 
         return suggestions;

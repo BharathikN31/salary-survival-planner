@@ -6,7 +6,6 @@ import com.salaryplanner.salary_survival_planner.service.FinancialCommitmentServ
 
 import jakarta.validation.Valid;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,8 +16,12 @@ import java.util.List;
 @RequestMapping("/api/commitments")
 public class FinancialCommitmentController {
 
-    @Autowired
-    private FinancialCommitmentService financialCommitmentService;
+    private final FinancialCommitmentService financialCommitmentService;
+
+    public FinancialCommitmentController(
+            FinancialCommitmentService financialCommitmentService) {
+        this.financialCommitmentService = financialCommitmentService;
+    }
 
     @PostMapping
     public ResponseEntity<FinancialCommitment> addCommitment(
@@ -30,22 +33,33 @@ public class FinancialCommitmentController {
         );
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<FinancialCommitment> updateCommitment(
+            @PathVariable Long id,
+            @Valid @RequestBody FinancialCommitment updatedCommitment) {
+
+        return ResponseEntity.ok(
+                financialCommitmentService.updateCommitment(
+                        id,
+                        updatedCommitment
+                )
+        );
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<FinancialCommitment> getCommitmentById(
             @PathVariable Long id) {
 
-        return new ResponseEntity<>(
-                financialCommitmentService.getCommitmentById(id),
-                HttpStatus.OK
+        return ResponseEntity.ok(
+                financialCommitmentService.getCommitmentById(id)
         );
     }
 
     @GetMapping
     public ResponseEntity<List<FinancialCommitment>> getAllCommitments() {
 
-        return new ResponseEntity<>(
-                financialCommitmentService.getAllCommitments(),
-                HttpStatus.OK
+        return ResponseEntity.ok(
+                financialCommitmentService.getAllCommitments()
         );
     }
 
@@ -55,6 +69,15 @@ public class FinancialCommitmentController {
 
         financialCommitmentService.deleteCommitment(id);
 
-        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/{id}/reactivate")
+    public ResponseEntity<FinancialCommitment> reactivateCommitment(
+            @PathVariable Long id) {
+
+        return ResponseEntity.ok(
+                financialCommitmentService.reactivateCommitment(id)
+        );
     }
 }

@@ -23,15 +23,18 @@ public class InvestmentTransactionService {
     private final InvestmentTransactionRepository transactionRepository;
     private final SavingsGoalRepository savingsGoalRepository;
     private final CurrentUserService currentUserService;
+    private final BankLedgerService bankLedgerService;
 
     public InvestmentTransactionService(
             InvestmentTransactionRepository transactionRepository,
             SavingsGoalRepository savingsGoalRepository,
-            CurrentUserService currentUserService) {
+            CurrentUserService currentUserService,
+            BankLedgerService bankLedgerService) {
 
         this.transactionRepository = transactionRepository;
         this.savingsGoalRepository = savingsGoalRepository;
         this.currentUserService = currentUserService;
+        this.bankLedgerService = bankLedgerService;
     }
 
     @Transactional
@@ -40,66 +43,131 @@ public class InvestmentTransactionService {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        SavingsGoal savingsGoal = savingsGoalRepository
-                .findByIdAndUserId(transaction.getSavingsGoalId(), userId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Savings goal not found with ID: "
-                                + transaction.getSavingsGoalId()));
+        String category = normalize(transaction.getCategory());
+        String type = normalize(transaction.getTransactionType());
 
-        // Normalize transaction type
-        String type = transaction.getTransactionType()
-                .trim()
-                .toUpperCase(Locale.ROOT);
+        if (!category.equals("SAVINGS")
+                && !category.equals("INVESTMENT")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Category must be SAVINGS or INVESTMENT"
+            );
+        }
 
-        transaction.setTransactionType(type);
-
-        // Ensure POST creates a new transaction
-        transaction.setId(null);
-        transaction.setUserId(userId);
-
-        BigDecimal currentInvested = savingsGoal.getInvestedAmount() == null
-                ? BigDecimal.ZERO
-                : savingsGoal.getInvestedAmount();
-
-        BigDecimal amount = transaction.getAmount();
-
-        if ("CONTRIBUTION".equals(type)) {
-
-            BigDecimal newInvested = currentInvested.add(amount);
-
-            if (savingsGoal.getTotalAmount() != null
-                    && newInvested.compareTo(savingsGoal.getTotalAmount()) > 0) {
-
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Contribution exceeds the remaining savings goal amount"
-                );
-            }
-
-            savingsGoal.setInvestedAmount(newInvested);
-
-        } else if ("WITHDRAWAL".equals(type)) {
-
-            if (amount.compareTo(currentInvested) > 0) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Withdrawal cannot exceed the current invested amount"
-                );
-            }
-
-            savingsGoal.setInvestedAmount(currentInvested.subtract(amount));
-
-        } else {
+        if (!type.equals("CONTRIBUTION")
+                && !type.equals("WITHDRAWAL")) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Transaction type must be CONTRIBUTION or WITHDRAWAL"
             );
         }
 
-        // Save both changes within the same database transaction
-        savingsGoalRepository.save(savingsGoal);
+        if (transaction.getBankAccountId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Select a bank account"
+            );
+        }
 
-        return transactionRepository.save(transaction);
+        SavingsGoal goal = null;
+
+        if (transaction.getSavingsGoalId() != null) {
+
+            if (!"INVESTMENT".equals(category)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Savings goals can only be linked to investment transactions"
+                );
+            }
+
+            goal = savingsGoalRepository
+                    .findByIdAndUserId(
+                            transaction.getSavingsGoalId(),
+                            userId
+                    )
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Savings goal not found"
+                    ));
+        }
+
+        transaction.setId(null);
+        transaction.setUserId(userId);
+        transaction.setCategory(category);
+        transaction.setTransactionType(type);
+
+        if (goal != null) {
+            updateGoalAmount(goal, transaction.getAmount(), type);
+            savingsGoalRepository.save(goal);
+        }
+
+        InvestmentTransaction saved =
+                transactionRepository.save(transaction);
+
+        if ("CONTRIBUTION".equals(type)) {
+            bankLedgerService.recordDebit(
+                    saved.getBankAccountId(),
+                    saved.getAmount(),
+                    saved.getTransactionDate(),
+                    category,
+                    saved.getId(),
+                    saved.getDescription()
+            );
+        } else {
+            bankLedgerService.recordCredit(
+                    saved.getBankAccountId(),
+                    saved.getAmount(),
+                    saved.getTransactionDate(),
+                    category,
+                    saved.getId(),
+                    saved.getDescription()
+            );
+        }
+
+        return saved;
+    }
+
+    private void updateGoalAmount(
+            SavingsGoal goal,
+            BigDecimal amount,
+            String type) {
+
+        BigDecimal current = goal.getInvestedAmount() == null
+                ? BigDecimal.ZERO
+                : goal.getInvestedAmount();
+
+        if ("CONTRIBUTION".equals(type)) {
+
+            BigDecimal updated = current.add(amount);
+
+            if (goal.getTotalAmount() != null
+                    && updated.compareTo(goal.getTotalAmount()) > 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Contribution exceeds remaining goal amount"
+                );
+            }
+
+            goal.setInvestedAmount(updated);
+
+        } else {
+
+            if (amount.compareTo(current) > 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Withdrawal exceeds the goal's invested amount"
+                );
+            }
+
+            goal.setInvestedAmount(current.subtract(amount));
+        }
+    }
+
+    private String normalize(String value) {
+
+        return value == null
+                ? ""
+                : value.trim().toUpperCase(Locale.ROOT);
     }
 
     public List<InvestmentTransaction> getUserTransactions() {
@@ -114,28 +182,68 @@ public class InvestmentTransactionService {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        // Verify that the goal belongs to the logged-in user
         savingsGoalRepository.findByIdAndUserId(savingsGoalId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Savings goal not found with ID: " + savingsGoalId));
+                        "Savings goal not found"
+                ));
 
         return transactionRepository
                 .findBySavingsGoalIdAndUserId(savingsGoalId, userId);
     }
 
     public List<InvestmentTransaction> getMonthlyTransactions(
-            int year, int month) {
+            int year,
+            int month) {
 
         Long userId = currentUserService.getCurrentUserId();
 
         LocalDate startDate = LocalDate.of(year, month, 1);
-
         LocalDate endDate = startDate.withDayOfMonth(
-                startDate.lengthOfMonth());
+                startDate.lengthOfMonth()
+        );
 
         return transactionRepository
                 .findByUserIdAndTransactionDateBetween(
-                        userId, startDate, endDate);
+                        userId,
+                        startDate,
+                        endDate
+                );
+    }
+
+    @Transactional
+    public InvestmentTransaction classifyHistoricalTransaction(
+            Long transactionId,
+            String category) {
+
+        Long userId = currentUserService.getCurrentUserId();
+
+        InvestmentTransaction existing = transactionRepository
+                .findByIdAndUserId(transactionId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Transaction not found"
+                ));
+
+        if (existing.getCategory() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Transaction has already been classified"
+            );
+        }
+
+        String normalized = normalize(category);
+
+        if (!normalized.equals("SAVINGS")
+                && !normalized.equals("INVESTMENT")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Category must be SAVINGS or INVESTMENT"
+            );
+        }
+
+        existing.setCategory(normalized);
+
+        // Classification does not replay bank or goal effects.
+        return transactionRepository.save(existing);
     }
 
     @Transactional
@@ -143,46 +251,56 @@ public class InvestmentTransactionService {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        InvestmentTransaction existingTransaction =
-                transactionRepository.findByIdAndUserId(
-                                transactionId, userId)
-                        .orElseThrow(() -> new ResourceNotFoundException(
-                                "Investment transaction not found with ID: "
-                                        + transactionId));
-
-        SavingsGoal savingsGoal = savingsGoalRepository
-                .findByIdAndUserId(
-                        existingTransaction.getSavingsGoalId(), userId)
+        InvestmentTransaction existing = transactionRepository
+                .findByIdAndUserId(transactionId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Savings goal not found with ID: "
-                                + existingTransaction.getSavingsGoalId()));
+                        "Investment transaction not found"
+                ));
 
-        BigDecimal currentInvested = savingsGoal.getInvestedAmount() == null
-                ? BigDecimal.ZERO
-                : savingsGoal.getInvestedAmount();
+        bankLedgerService.reverseSourceMovement(
+                existing.getCategory(),
+                existing.getId()
+        );
 
-        BigDecimal amount = existingTransaction.getAmount();
+        if (existing.getSavingsGoalId() != null) {
 
-        // Reverse the financial effect of the deleted transaction
-        if ("CONTRIBUTION".equalsIgnoreCase(
-                existingTransaction.getTransactionType())) {
+            SavingsGoal goal = savingsGoalRepository
+                    .findByIdAndUserId(
+                            existing.getSavingsGoalId(),
+                            userId
+                    )
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Savings goal not found"
+                    ));
 
-            if (amount.compareTo(currentInvested) > 0) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Cannot delete this contribution because the current invested amount is insufficient"
+            String type = existing.getTransactionType();
+
+            BigDecimal current = goal.getInvestedAmount() == null
+                    ? BigDecimal.ZERO
+                    : goal.getInvestedAmount();
+
+            if ("CONTRIBUTION".equalsIgnoreCase(type)) {
+
+                if (current.compareTo(existing.getAmount()) < 0) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Cannot reverse this goal contribution"
+                    );
+                }
+
+                goal.setInvestedAmount(
+                        current.subtract(existing.getAmount())
+                );
+
+            } else {
+                goal.setInvestedAmount(
+                        current.add(existing.getAmount())
                 );
             }
 
-            savingsGoal.setInvestedAmount(currentInvested.subtract(amount));
-
-        } else if ("WITHDRAWAL".equalsIgnoreCase(
-                existingTransaction.getTransactionType())) {
-
-            savingsGoal.setInvestedAmount(currentInvested.add(amount));
+            savingsGoalRepository.save(goal);
         }
 
-        savingsGoalRepository.save(savingsGoal);
-        transactionRepository.delete(existingTransaction);
+        transactionRepository.delete(existing);
     }
 }

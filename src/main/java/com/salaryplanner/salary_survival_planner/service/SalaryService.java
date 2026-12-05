@@ -5,8 +5,12 @@ import com.salaryplanner.salary_survival_planner.entity.Salary;
 import com.salaryplanner.salary_survival_planner.exception.ResourceNotFoundException;
 import com.salaryplanner.salary_survival_planner.repository.SalaryRepository;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @Service
@@ -14,30 +18,56 @@ public class SalaryService {
 
     private final SalaryRepository salaryRepository;
     private final CurrentUserService currentUserService;
+    private final BankLedgerService bankLedgerService;
 
     public SalaryService(
             SalaryRepository salaryRepository,
-            CurrentUserService currentUserService) {
+            CurrentUserService currentUserService,
+            BankLedgerService bankLedgerService) {
 
         this.salaryRepository = salaryRepository;
         this.currentUserService = currentUserService;
+        this.bankLedgerService = bankLedgerService;
     }
 
-    // Add salary
+    @Transactional
     public Salary addSalary(Salary newSalary) {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        // Prevent clients from supplying an existing record ID
-        newSalary.setId(null);
+        if (newSalary.getBankAccountId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Select the bank account receiving salary"
+            );
+        }
 
-        // Always assign the logged-in user's ID
+        if (salaryRepository.existsByUserIdAndSalaryDate(
+                userId, newSalary.getSalaryDate())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Salary is already recorded for this date"
+            );
+        }
+
+        newSalary.setId(null);
         newSalary.setUserId(userId);
 
-        return salaryRepository.save(newSalary);
+        Salary savedSalary = salaryRepository.save(newSalary);
+
+        bankLedgerService.recordCredit(
+                savedSalary.getBankAccountId(),
+                savedSalary.getAmount(),
+                savedSalary.getSalaryDate(),
+                "SALARY",
+                savedSalary.getId(),
+                "Salary credited"
+        );
+
+        return savedSalary;
     }
 
-    // Get salary by ID
     public Salary getSalaryById(Long id) {
 
         Long userId = currentUserService.getCurrentUserId();
@@ -48,7 +78,6 @@ public class SalaryService {
                 ));
     }
 
-    // Get all salaries belonging to the logged-in user
     public List<Salary> getAllSalaries() {
 
         Long userId = currentUserService.getCurrentUserId();
@@ -56,11 +85,18 @@ public class SalaryService {
         return salaryRepository.findByUserId(userId);
     }
 
-    // Delete salary
+    @Transactional
     public void deleteSalary(Long id) {
 
-        Salary existingSalary = getSalaryById(id);
+        Salary salary = getSalaryById(id);
 
-        salaryRepository.delete(existingSalary);
+        if (salary.getBankAccountId() != null) {
+            bankLedgerService.reverseSourceMovement(
+                    "SALARY",
+                    salary.getId()
+            );
+        }
+
+        salaryRepository.delete(salary);
     }
 }

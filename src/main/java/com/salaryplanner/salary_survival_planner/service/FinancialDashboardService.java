@@ -1,68 +1,76 @@
-
 package com.salaryplanner.salary_survival_planner.service;
 
-import com.salaryplanner.salary_survival_planner.dto.FinancialDashboard;
-import com.salaryplanner.salary_survival_planner.dto.FinancialSummary;
-import com.salaryplanner.salary_survival_planner.dto.SavingsGoalProgress;
-import com.salaryplanner.salary_survival_planner.dto.OverspendingAlert;
-import com.salaryplanner.salary_survival_planner.dto.PaymentReminder;
-
-import org.springframework.beans.factory.annotation.Autowired;
+import com.salaryplanner.salary_survival_planner.dto.*;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.util.List;
 
 @Service
 public class FinancialDashboardService {
 
-    @Autowired
-    private FinancialSummaryService financialSummaryService;
+    private final FinancialSummaryService financialSummaryService;
+    private final SavingsGoalProgressService savingsGoalProgressService;
+    private final OverspendingAlertService overspendingAlertService;
+    private final PaymentReminderService paymentReminderService;
+    private final BankAccountService bankAccountService;
+    private final SalaryCyclePlannerService salaryCyclePlannerService;
+    private final CurrentUserService currentUserService;
 
-    @Autowired
-    private SavingsGoalProgressService savingsGoalProgressService;
+    public FinancialDashboardService(
+            FinancialSummaryService financialSummaryService,
+            SavingsGoalProgressService savingsGoalProgressService,
+            OverspendingAlertService overspendingAlertService,
+            PaymentReminderService paymentReminderService,
+            BankAccountService bankAccountService,
+            SalaryCyclePlannerService salaryCyclePlannerService,
+            CurrentUserService currentUserService) {
 
-    @Autowired
-    private OverspendingAlertService overspendingAlertService;
-
-    @Autowired
-    private PaymentReminderService paymentReminderService;
-
-    @Autowired
-    private BankAccountService bankAccountService;
-
-    @Autowired
-    private CurrentUserService currentUserService;
+        this.financialSummaryService = financialSummaryService;
+        this.savingsGoalProgressService = savingsGoalProgressService;
+        this.overspendingAlertService = overspendingAlertService;
+        this.paymentReminderService = paymentReminderService;
+        this.bankAccountService = bankAccountService;
+        this.salaryCyclePlannerService = salaryCyclePlannerService;
+        this.currentUserService = currentUserService;
+    }
 
     public FinancialDashboard getDashboard() {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        FinancialDashboard dashboard = new FinancialDashboard();
-
-        dashboard.setUserId(userId);
-
         FinancialSummary summary =
                 financialSummaryService.getFinancialSummary();
 
-        List<SavingsGoalProgress> savingsGoals =
-                savingsGoalProgressService.getSavingsGoalProgress();
+        FinancialDashboard dashboard = new FinancialDashboard();
 
-        List<OverspendingAlert> alerts =
-                overspendingAlertService.getOverspendingAlerts();
-
-        List<PaymentReminder> reminders =
-                paymentReminderService.getPaymentReminders();
-
+        dashboard.setUserId(userId);
         dashboard.setFinancialSummary(summary);
-        dashboard.setSavingsGoals(savingsGoals);
-        dashboard.setOverspendingAlerts(alerts);
-        dashboard.setPaymentReminders(reminders);
 
-        BigDecimal totalBankBalance =
-                bankAccountService.getTotalBalance();
+        // Actual combined bank balances.
+        dashboard.setTotalBankBalance(
+                bankAccountService.getTotalBalance()
+        );
 
-        dashboard.setTotalBankBalance(totalBankBalance);
+        // Actual contributions minus withdrawals.
+        dashboard.setTotalSavings(summary.getTotalSavings());
+        dashboard.setTotalInvestments(summary.getTotalInvestments());
+
+        // Current salary-cycle allowance.
+        dashboard.setCurrentSalaryCycle(
+                salaryCyclePlannerService.getCurrentSalaryCyclePlan()
+        );
+
+        dashboard.setSavingsGoals(
+                savingsGoalProgressService.getSavingsGoalProgress()
+        );
+
+        dashboard.setOverspendingAlerts(
+                overspendingAlertService.getOverspendingAlerts()
+        );
+
+        dashboard.setPaymentReminders(
+                paymentReminderService.getPaymentReminders()
+        );
 
         return dashboard;
     }

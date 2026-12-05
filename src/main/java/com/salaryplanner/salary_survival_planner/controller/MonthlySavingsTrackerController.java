@@ -38,8 +38,8 @@ public class MonthlySavingsTrackerController {
     @GetMapping
     public ResponseEntity<MonthlySavingsSummary> getMonthlySavingsSummary(
             @RequestParam
-            @Min(value = 2000, message = "Year must be 2000 or later")
-            @Max(value = 2100, message = "Year must be 2100 or earlier")
+            @Min(value = 2020, message = "Year must be between 2020 and 2100")
+            @Max(value = 2100, message = "Year must be between 2020 and 2100")
             int year,
 
             @RequestParam
